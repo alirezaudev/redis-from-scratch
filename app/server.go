@@ -42,11 +42,12 @@ type command struct {
 }
 
 var commandTable = map[string]command{
-	"PING":  {name: "ping", arity: -1, h: handlerFunc(pingCommand)},
-	"ECHO":  {name: "echo", arity: 2, h: handlerFunc(echoCommand)},
-	"SET":   {name: "set", arity: -3, h: handlerFunc(setCommand)},
-	"GET":   {name: "get", arity: 2, h: handlerFunc(getCommand)},
-	"RPUSH": {name: "rpush", arity: -3, h: handlerFunc(rPushCommand)},
+	"PING":   {name: "ping", arity: -1, h: handlerFunc(pingCommand)},
+	"ECHO":   {name: "echo", arity: 2, h: handlerFunc(echoCommand)},
+	"SET":    {name: "set", arity: -3, h: handlerFunc(setCommand)},
+	"GET":    {name: "get", arity: 2, h: handlerFunc(getCommand)},
+	"RPUSH":  {name: "rpush", arity: -3, h: handlerFunc(rPushCommand)},
+	"LRANGE": {name: "lrange", arity: 4, h: handlerFunc(lRangeCommand)},
 }
 
 func processCommand(c *client, argv [][]byte) {

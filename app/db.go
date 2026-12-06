@@ -169,3 +169,55 @@ func (d *db) rPush(key string, val []string) (int, error) {
 	}
 	return r.cnt, nil
 }
+
+// --- LRANGE ---
+
+type lRangeReply struct {
+	elements  []string
+	wrongType bool
+}
+
+type lRangeRequest struct {
+	key   string
+	start int64
+	end   int64
+	reply chan lRangeReply
+}
+
+func (req lRangeRequest) apply(dict map[string]entry) {
+	e, ok := lookupKey(dict, req.key)
+	if !ok {
+		req.reply <- lRangeReply{elements: []string{}}
+		return
+	}
+
+	if e.kind != kindList {
+		req.reply <- lRangeReply{wrongType: true}
+		return
+	}
+
+	llen := len(e.list)
+	start := int(req.start)
+	stop := int(req.end)
+
+	if start > stop || start >= llen {
+		req.reply <- lRangeReply{elements: []string{}}
+		return
+	}
+	if stop >= llen {
+		stop = llen - 1
+	}
+
+	req.reply <- lRangeReply{elements: e.list[start : stop+1]}
+}
+
+func (d *db) lRange(key string, start int64, end int64) ([]string, error) {
+	reply := make(chan lRangeReply, 1)
+	d.reqs <- lRangeRequest{key: key, start: start, end: end, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return nil, errWrongType
+	}
+
+	return r.elements, nil
+}

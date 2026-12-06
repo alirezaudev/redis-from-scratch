@@ -84,3 +84,7 @@ func (c *client) addReplyInt(n int64) {
 func (c *client) addReplyError(msg string) {
 	c.reply = appendError(c.reply, msg)
 }
+
+func (c *client) addReplyList(elements []string) {
+	c.reply = appendList(c.reply, elements)
+}

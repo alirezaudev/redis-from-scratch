@@ -113,6 +113,17 @@ func appendError(dst []byte, msg string) []byte {
 	return dst
 }
 
+// appendList appends a RESP array of bulk strings (*<n>\r\n then each $bulk).
+func appendList(dst []byte, elements []string) []byte {
+	dst = append(dst, arrayPrefix)
+	dst = strconv.AppendInt(dst, int64(len(elements)), 10)
+	dst = append(dst, crlf...)
+	for _, el := range elements {
+		dst = appendBulkString(dst, []byte(el))
+	}
+	return dst
+}
+
 // readDigits parses a decimal number from a "<digits>\r\n" slice without
 // converting to string. ok is false unless every byte before the CRLF
 // terminator is a digit.
