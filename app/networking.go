@@ -77,6 +77,10 @@ func (c *client) addReplyNull() {
 	c.reply = append(c.reply, shared.nullBulk...)
 }
 
+func (c *client) addReplyInt(n int64) {
+	c.reply = appendInteger(c.reply, n)
+}
+
 func (c *client) addReplyError(msg string) {
 	c.reply = appendError(c.reply, msg)
 }

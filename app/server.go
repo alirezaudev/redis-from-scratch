@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 )
@@ -34,16 +35,18 @@ func (f handlerFunc) serveCommand(c *client, argv [][]byte) error {
 }
 
 type command struct {
-	name  string
+	name string
+	// arity: if positive, exact len(argv); if negative, at least |arity|.
 	arity int
 	h     handler
 }
 
 var commandTable = map[string]command{
-	"PING": {name: "ping", arity: -1, h: handlerFunc(pingCommand)},
-	"ECHO": {name: "echo", arity: 2, h: handlerFunc(echoCommand)},
-	"SET":  {name: "set", arity: -3, h: handlerFunc(setCommand)},
-	"GET":  {name: "get", arity: 2, h: handlerFunc(getCommand)},
+	"PING":  {name: "ping", arity: -1, h: handlerFunc(pingCommand)},
+	"ECHO":  {name: "echo", arity: 2, h: handlerFunc(echoCommand)},
+	"SET":   {name: "set", arity: -3, h: handlerFunc(setCommand)},
+	"GET":   {name: "get", arity: 2, h: handlerFunc(getCommand)},
+	"RPUSH": {name: "rpush", arity: -3, h: handlerFunc(rPushCommand)},
 }
 
 func processCommand(c *client, argv [][]byte) {
@@ -70,7 +73,11 @@ func processCommand(c *client, argv [][]byte) {
 	}
 
 	if err := cmd.h.serveCommand(c, argv); err != nil {
-		c.addReplyError("ERR " + err.Error())
+		if errors.Is(err, errWrongType) {
+			c.addReplyError(err.Error())
+		} else {
+			c.addReplyError("ERR " + err.Error())
+		}
 	}
 }
 

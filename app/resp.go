@@ -17,6 +17,7 @@ const (
 	errorPrefix        = '-'
 	bulkStringPrefix   = '$'
 	arrayPrefix        = '*'
+	integerPrefix      = ':'
 )
 
 var crlfBytes = []byte(crlf)
@@ -80,6 +81,13 @@ func appendBulkString(dst, arg []byte) []byte {
 	dst = append(dst, arg...)
 	dst = append(dst, crlf...)
 	return dst
+}
+
+// appendInteger appends n to dst as a RESP integer (":" + <n> + "\r\n").
+func appendInteger(dst []byte, n int64) []byte {
+	dst = append(dst, integerPrefix)
+	dst = strconv.AppendInt(dst, n, 10)
+	return append(dst, crlf...)
 }
 
 // appendSimpleString appends msg to dst as a RESP simple string

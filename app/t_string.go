@@ -37,7 +37,10 @@ func setCommand(c *client, argv [][]byte) error {
 }
 
 func getCommand(c *client, argv [][]byte) error {
-	v, ok := c.db.get(string(argv[1]))
+	v, ok, err := c.db.get(string(argv[1]))
+	if err != nil {
+		return err
+	}
 	if !ok {
 		c.addReplyNull()
 		return nil

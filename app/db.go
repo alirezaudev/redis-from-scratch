@@ -1,15 +1,31 @@
 package main
 
-import "time"
+import (
+	"errors"
+	"time"
+)
+
+// errWrongType matches Redis shared.wrongtypeerr (no "ERR " prefix).
+var errWrongType = errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
 
 // db is the keyspace (Redis calls the map "dict"). All access goes through
-// the owner goroutine started in newDB, reqs is its mailbox.
+// the owner goroutine started in newDB; reqs is its mailbox.
 type db struct {
 	reqs chan request
 }
 
+// valueKind mirrors Redis robj.type (OBJ_STRING, OBJ_LIST, …).
+type valueKind uint8
+
+const (
+	kindString valueKind = iota + 1
+	kindList
+)
+
 type entry struct {
-	value     string
+	kind      valueKind
+	str       string
+	list      []string
 	expiresAt time.Time
 }
 
@@ -19,13 +35,8 @@ type request interface {
 
 func newDB() *db {
 	dict := map[string]entry{}
-
-	d := &db{
-		reqs: make(chan request),
-	}
-
+	d := &db{reqs: make(chan request)}
 	go d.loop(dict)
-
 	return d
 }
 
@@ -35,46 +46,53 @@ func (d *db) loop(dict map[string]entry) {
 	}
 }
 
-func (d *db) set(key, val string, ttl time.Duration) {
-	reply := make(chan setReply, 1)
-	req := setRequest{
-		key:   key,
-		val:   val,
-		reply: reply,
+// lookupKey is lazy expiry on read (Redis: lookupKey → expireIfNeeded).
+func lookupKey(dict map[string]entry, key string) (entry, bool) {
+	e, ok := dict[key]
+	if !ok {
+		return entry{}, false
 	}
-
-	if ttl > 0 {
-		req.expiresAt = time.Now().Add(ttl)
+	if !e.expiresAt.IsZero() && time.Now().After(e.expiresAt) {
+		delete(dict, key)
+		return entry{}, false
 	}
-
-	d.reqs <- req
-
-	<-reply
+	return e, true
 }
 
-func (d *db) get(key string) (string, bool) {
-	reply := make(chan getReply, 1)
-	d.reqs <- getRequest{
-		key:   key,
-		reply: reply,
-	}
-
-	r := <-reply
-	return r.entry.value, r.ok
-}
+// --- SET ---
 
 type setRequest struct {
 	key       string
 	val       string
 	expiresAt time.Time
-	reply     chan setReply
+	reply     chan struct{}
 }
 
-type setReply struct{}
-
 func (req setRequest) apply(dict map[string]entry) {
-	dict[req.key] = entry{value: req.val, expiresAt: req.expiresAt}
-	req.reply <- setReply{}
+	dict[req.key] = entry{
+		kind:      kindString,
+		str:       req.val,
+		expiresAt: req.expiresAt,
+	}
+	req.reply <- struct{}{}
+}
+
+func (d *db) set(key, val string, ttl time.Duration) {
+	reply := make(chan struct{}, 1)
+	req := setRequest{key: key, val: val, reply: reply}
+	if ttl > 0 {
+		req.expiresAt = time.Now().Add(ttl)
+	}
+	d.reqs <- req
+	<-reply
+}
+
+// --- GET ---
+
+type getReply struct {
+	val       string
+	ok        bool
+	wrongType bool
 }
 
 type getRequest struct {
@@ -82,17 +100,72 @@ type getRequest struct {
 	reply chan getReply
 }
 
-type getReply struct {
-	entry entry
-	ok    bool
+func (req getRequest) apply(dict map[string]entry) {
+	e, ok := lookupKey(dict, req.key)
+	if !ok {
+		req.reply <- getReply{}
+		return
+	}
+	if e.kind != kindString {
+		req.reply <- getReply{wrongType: true}
+		return
+	}
+	req.reply <- getReply{val: e.str, ok: true}
 }
 
-func (req getRequest) apply(dict map[string]entry) {
-	v, ok := dict[req.key]
-	if !v.expiresAt.IsZero() && time.Now().After(v.expiresAt) {
-		v = entry{}
-		ok = false
-		delete(dict, req.key)
+func (d *db) get(key string) (string, bool, error) {
+	reply := make(chan getReply, 1)
+	d.reqs <- getRequest{key: key, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return "", false, errWrongType
 	}
-	req.reply <- getReply{entry: v, ok: ok}
+	if !r.ok {
+		return "", false, nil
+	}
+	return r.val, true, nil
+}
+
+// --- RPUSH ---
+
+type rPushReply struct {
+	cnt       int
+	wrongType bool
+}
+
+type rPushRequest struct {
+	key   string
+	val   []string
+	reply chan rPushReply
+}
+
+func (req rPushRequest) apply(dict map[string]entry) {
+	e, ok := lookupKey(dict, req.key)
+	if ok && e.kind != kindList {
+		req.reply <- rPushReply{wrongType: true}
+		return
+	}
+	if ok {
+		newList := append(e.list, req.val...)
+		dict[req.key] = entry{
+			kind:      kindList,
+			list:      newList,
+			expiresAt: e.expiresAt,
+		}
+		req.reply <- rPushReply{cnt: len(newList)}
+		return
+	}
+
+	dict[req.key] = entry{kind: kindList, list: append([]string(nil), req.val...)}
+	req.reply <- rPushReply{cnt: len(req.val)}
+}
+
+func (d *db) rPush(key string, val []string) (int, error) {
+	reply := make(chan rPushReply, 1)
+	d.reqs <- rPushRequest{key: key, val: val, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return 0, errWrongType
+	}
+	return r.cnt, nil
 }
