@@ -59,6 +59,28 @@ func lookupKey(dict map[string]entry, key string) (entry, bool) {
 	return e, true
 }
 
+// normalizeListRange maps LRANGE start/stop to slice bounds (Redis: lrangeCommand).
+// Returns empty=true when the reply must be an empty array.
+func normalizeListRange(start, stop int64, llen int) (from, to int, empty bool) {
+	l := int64(llen)
+	if start < 0 {
+		start = l + start
+	}
+	if stop < 0 {
+		stop = l + stop
+	}
+	if start < 0 {
+		start = 0
+	}
+	if start > stop || start >= l {
+		return 0, 0, true
+	}
+	if stop >= l {
+		stop = l - 1
+	}
+	return int(start), int(stop), false
+}
+
 // --- SET ---
 
 type setRequest struct {
@@ -196,19 +218,13 @@ func (req lRangeRequest) apply(dict map[string]entry) {
 		return
 	}
 
-	llen := len(e.list)
-	start := int(req.start)
-	stop := int(req.end)
-
-	if start > stop || start >= llen {
+	from, to, empty := normalizeListRange(req.start, req.end, len(e.list))
+	if empty {
 		req.reply <- lRangeReply{elements: []string{}}
 		return
 	}
-	if stop >= llen {
-		stop = llen - 1
-	}
 
-	req.reply <- lRangeReply{elements: e.list[start : stop+1]}
+	req.reply <- lRangeReply{elements: e.list[from : to+1]}
 }
 
 func (d *db) lRange(key string, start int64, end int64) ([]string, error) {
