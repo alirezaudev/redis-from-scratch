@@ -5,7 +5,18 @@ import "errors"
 func rPushCommand(c *client, argv [][]byte) error {
 	elems := bulkArgsToStrings(argv, 2)
 
-	n, err := c.db.rPush(string(argv[1]), elems)
+	n, err := c.db.push(string(argv[1]), elems, -1)
+	if err != nil {
+		return err
+	}
+	c.addReplyInt(int64(n))
+	return nil
+}
+
+func lPushCommand(c *client, argv [][]byte) error {
+	elems := bulkArgsToStrings(argv, 2)
+
+	n, err := c.db.push(string(argv[1]), elems, 0)
 	if err != nil {
 		return err
 	}

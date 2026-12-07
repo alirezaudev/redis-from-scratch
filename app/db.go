@@ -150,41 +150,51 @@ func (d *db) get(key string) (string, bool, error) {
 
 // --- RPUSH ---
 
-type rPushReply struct {
+type pushReply struct {
 	cnt       int
 	wrongType bool
 }
 
-type rPushRequest struct {
+type pushRequest struct {
 	key   string
 	val   []string
-	reply chan rPushReply
+	index int
+	reply chan pushReply
 }
 
-func (req rPushRequest) apply(dict map[string]entry) {
+func (req pushRequest) apply(dict map[string]entry) {
 	e, ok := lookupKey(dict, req.key)
 	if ok && e.kind != kindList {
-		req.reply <- rPushReply{wrongType: true}
+		req.reply <- pushReply{wrongType: true}
 		return
 	}
 	if ok {
-		newList := append(e.list, req.val...)
+		var newList []string
+		if req.index == 0 {
+			for i, j := 0, len(req.val)-1; i < j; i, j = i+1, j-1 {
+				req.val[i], req.val[j] = req.val[j], req.val[i]
+			}
+
+			newList = append(req.val, e.list...)
+		} else {
+			newList = append(e.list, req.val...)
+		}
 		dict[req.key] = entry{
 			kind:      kindList,
 			list:      newList,
 			expiresAt: e.expiresAt,
 		}
-		req.reply <- rPushReply{cnt: len(newList)}
+		req.reply <- pushReply{cnt: len(newList)}
 		return
 	}
 
 	dict[req.key] = entry{kind: kindList, list: append([]string(nil), req.val...)}
-	req.reply <- rPushReply{cnt: len(req.val)}
+	req.reply <- pushReply{cnt: len(req.val)}
 }
 
-func (d *db) rPush(key string, val []string) (int, error) {
-	reply := make(chan rPushReply, 1)
-	d.reqs <- rPushRequest{key: key, val: val, reply: reply}
+func (d *db) push(key string, val []string, index int) (int, error) {
+	reply := make(chan pushReply, 1)
+	d.reqs <- pushRequest{key: key, val: val, reply: reply, index: index}
 	r := <-reply
 	if r.wrongType {
 		return 0, errWrongType

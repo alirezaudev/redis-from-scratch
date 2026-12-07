@@ -47,6 +47,7 @@ var commandTable = map[string]command{
 	"SET":    {name: "set", arity: -3, h: handlerFunc(setCommand)},
 	"GET":    {name: "get", arity: 2, h: handlerFunc(getCommand)},
 	"RPUSH":  {name: "rpush", arity: -3, h: handlerFunc(rPushCommand)},
+	"LPUSH":  {name: "lpush", arity: -3, h: handlerFunc(lPushCommand)},
 	"LRANGE": {name: "lrange", arity: 4, h: handlerFunc(lRangeCommand)},
 }
 
