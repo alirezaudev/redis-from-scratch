@@ -34,15 +34,36 @@ func lLenCommand(c *client, argv [][]byte) error {
 }
 
 func lPopCommand(c *client, argv [][]byte) error {
-	val, ok, err := c.db.lPop(string(argv[1]))
+	count := int64(1)
+	hasCount := false
+	if len(argv) >= 3 {
+		var ok bool
+		count, ok = parseInt(argv[2])
+		if !ok {
+			return errors.New("value is not an integer or out of range")
+		}
+		if count <= 0 {
+			return errors.New("value is out of range, must be positive")
+		}
+		hasCount = true
+	}
+	elements, ok, err := c.db.lPop(string(argv[1]), int(count))
 	if err != nil {
 		return err
 	}
 	if !ok {
-		c.addReplyNull()
+		if hasCount {
+			c.addReplyNullArray()
+		} else {
+			c.addReplyNull()
+		}
 		return nil
 	}
-	c.addReplyBulk([]byte(val))
+	if !hasCount {
+		c.addReplyBulk([]byte(elements[0]))
+		return nil
+	}
+	c.addReplyList(elements)
 	return nil
 }
 

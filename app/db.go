@@ -297,13 +297,14 @@ func (d *db) lLen(key string) (int, error) {
 // --- LPOP ---
 
 type lPopReply struct {
-	val       string
+	elements  []string
 	ok        bool
 	wrongType bool
 }
 
 type lPopRequest struct {
 	key   string
+	count int
 	reply chan lPopReply
 }
 
@@ -319,26 +320,30 @@ func (req lPopRequest) apply(dict map[string]entry) {
 		return
 	}
 
-	val := e.list[0]
-	e.list = e.list[1:]
+	n := req.count
+	if n > len(e.list) {
+		n = len(e.list)
+	}
+	elements := append([]string(nil), e.list[:n]...)
+	e.list = e.list[n:]
 	if len(e.list) == 0 {
 		delete(dict, req.key)
 	} else {
 		dict[req.key] = e
 	}
 
-	req.reply <- lPopReply{val: val, ok: true}
+	req.reply <- lPopReply{elements: elements, ok: true}
 }
 
-func (d *db) lPop(key string) (string, bool, error) {
+func (d *db) lPop(key string, count int) ([]string, bool, error) {
 	reply := make(chan lPopReply, 1)
-	d.reqs <- lPopRequest{key: key, reply: reply}
+	d.reqs <- lPopRequest{key: key, count: count, reply: reply}
 	r := <-reply
 	if r.wrongType {
-		return "", false, errWrongType
+		return nil, false, errWrongType
 	}
 	if !r.ok {
-		return "", false, nil
+		return nil, false, nil
 	}
-	return r.val, true, nil
+	return r.elements, true, nil
 }

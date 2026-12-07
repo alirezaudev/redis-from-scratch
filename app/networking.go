@@ -10,10 +10,11 @@ import (
 
 const replyChunkBytes = 4 << 10
 
-var shared = struct{ ok, pong, nullBulk []byte }{
-	ok:       []byte("+OK" + crlf),
-	pong:     []byte("+PONG" + crlf),
-	nullBulk: []byte("$-1" + crlf),
+var shared = struct{ ok, pong, nullBulk, nullArray []byte }{
+	ok:        []byte("+OK" + crlf),
+	pong:      []byte("+PONG" + crlf),
+	nullBulk:  []byte("$-1" + crlf),
+	nullArray: []byte("*-1" + crlf),
 }
 
 // client is both the connection state and the response writer
@@ -75,6 +76,10 @@ func (c *client) addReplyBulk(p []byte) {
 
 func (c *client) addReplyNull() {
 	c.reply = append(c.reply, shared.nullBulk...)
+}
+
+func (c *client) addReplyNullArray() {
+	c.reply = append(c.reply, shared.nullArray...)
 }
 
 func (c *client) addReplyInt(n int64) {
