@@ -7,6 +7,7 @@ import (
 
 // errWrongType matches Redis shared.wrongtypeerr (no "ERR " prefix).
 var errWrongType = errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
+var errNotFound = errors.New("NOT_FOUND")
 
 // db is the keyspace (Redis calls the map "dict"). All access goes through
 // the owner goroutine started in newDB; reqs is its mailbox.
@@ -257,8 +258,6 @@ type lLenReply struct {
 
 type lLenRequest struct {
 	key   string
-	start int64
-	end   int64
 	reply chan lLenReply
 }
 
@@ -286,4 +285,60 @@ func (d *db) lLen(key string) (int, error) {
 	}
 
 	return r.cnt, nil
+}
+
+// --- LPOP ---
+
+type lPopReply struct {
+	val       string
+	wrongType bool
+	notFound  bool
+}
+
+type lPopRequest struct {
+	key   string
+	reply chan lPopReply
+}
+
+func (req lPopRequest) apply(dict map[string]entry) {
+	e, ok := lookupKey(dict, req.key)
+	if !ok {
+		req.reply <- lPopReply{notFound: true}
+		return
+	}
+
+	if e.kind != kindList {
+		req.reply <- lPopReply{wrongType: true}
+		return
+	}
+
+	if len(e.list) == 0 {
+		req.reply <- lPopReply{notFound: true}
+		return
+	}
+
+	val := e.list[0]
+	e.list = e.list[1:]
+	if len(e.list) == 0 {
+		delete(dict, req.key)
+	} else {
+		dict[req.key] = e
+	}
+
+	req.reply <- lPopReply{val: val}
+}
+
+func (d *db) lPop(key string) (string, error) {
+	reply := make(chan lPopReply, 1)
+	d.reqs <- lPopRequest{key: key, reply: reply}
+	r := <-reply
+	if r.notFound {
+		return "", errNotFound
+	}
+
+	if r.wrongType {
+		return "", errWrongType
+	}
+
+	return r.val, nil
 }

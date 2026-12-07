@@ -33,6 +33,19 @@ func lLenCommand(c *client, argv [][]byte) error {
 	return nil
 }
 
+func lPopCommand(c *client, argv [][]byte) error {
+	val, err := c.db.lPop(string(argv[1]))
+	if errors.Is(err, errNotFound) {
+		c.addReplyNull()
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	c.addReplyBulk([]byte(val))
+	return nil
+}
+
 func lRangeCommand(c *client, argv [][]byte) error {
 	key := string(argv[1])
 	start, sOk := parseInt(argv[2])
