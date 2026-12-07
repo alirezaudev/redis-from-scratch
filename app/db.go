@@ -247,3 +247,43 @@ func (d *db) lRange(key string, start int64, end int64) ([]string, error) {
 
 	return r.elements, nil
 }
+
+// --- LLEN ---
+
+type lLenReply struct {
+	cnt       int
+	wrongType bool
+}
+
+type lLenRequest struct {
+	key   string
+	start int64
+	end   int64
+	reply chan lLenReply
+}
+
+func (req lLenRequest) apply(dict map[string]entry) {
+	e, ok := lookupKey(dict, req.key)
+	if !ok {
+		req.reply <- lLenReply{cnt: 0}
+		return
+	}
+
+	if e.kind != kindList {
+		req.reply <- lLenReply{wrongType: true}
+		return
+	}
+
+	req.reply <- lLenReply{cnt: len(e.list)}
+}
+
+func (d *db) lLen(key string) (int, error) {
+	reply := make(chan lLenReply, 1)
+	d.reqs <- lLenRequest{key: key, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return 0, errWrongType
+	}
+
+	return r.cnt, nil
+}

@@ -24,6 +24,15 @@ func lPushCommand(c *client, argv [][]byte) error {
 	return nil
 }
 
+func lLenCommand(c *client, argv [][]byte) error {
+	n, err := c.db.lLen(string(argv[1]))
+	if err != nil {
+		return err
+	}
+	c.addReplyInt(int64(n))
+	return nil
+}
+
 func lRangeCommand(c *client, argv [][]byte) error {
 	key := string(argv[1])
 	start, sOk := parseInt(argv[2])
