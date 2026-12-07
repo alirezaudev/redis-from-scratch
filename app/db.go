@@ -7,7 +7,6 @@ import (
 
 // errWrongType matches Redis shared.wrongtypeerr (no "ERR " prefix).
 var errWrongType = errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
-var errNotFound = errors.New("NOT_FOUND")
 
 // db is the keyspace (Redis calls the map "dict"). All access goes through
 // the owner goroutine started in newDB; reqs is its mailbox.
@@ -21,6 +20,14 @@ type valueKind uint8
 const (
 	kindString valueKind = iota + 1
 	kindList
+)
+
+// listWhere mirrors Redis LIST_HEAD / LIST_TAIL for pushGenericCommand.
+type listWhere uint8
+
+const (
+	listHead listWhere = iota
+	listTail
 )
 
 type entry struct {
@@ -159,7 +166,7 @@ type pushReply struct {
 type pushRequest struct {
 	key   string
 	val   []string
-	index int
+	where listWhere
 	reply chan pushReply
 }
 
@@ -171,7 +178,7 @@ func (req pushRequest) apply(dict map[string]entry) {
 	}
 	if ok {
 		var newList []string
-		if req.index == 0 {
+		if req.where == listHead {
 			for i, j := 0, len(req.val)-1; i < j; i, j = i+1, j-1 {
 				req.val[i], req.val[j] = req.val[j], req.val[i]
 			}
@@ -193,9 +200,9 @@ func (req pushRequest) apply(dict map[string]entry) {
 	req.reply <- pushReply{cnt: len(req.val)}
 }
 
-func (d *db) push(key string, val []string, index int) (int, error) {
+func (d *db) push(key string, val []string, where listWhere) (int, error) {
 	reply := make(chan pushReply, 1)
-	d.reqs <- pushRequest{key: key, val: val, reply: reply, index: index}
+	d.reqs <- pushRequest{key: key, val: val, reply: reply, where: where}
 	r := <-reply
 	if r.wrongType {
 		return 0, errWrongType
@@ -291,8 +298,8 @@ func (d *db) lLen(key string) (int, error) {
 
 type lPopReply struct {
 	val       string
+	ok        bool
 	wrongType bool
-	notFound  bool
 }
 
 type lPopRequest struct {
@@ -303,17 +310,12 @@ type lPopRequest struct {
 func (req lPopRequest) apply(dict map[string]entry) {
 	e, ok := lookupKey(dict, req.key)
 	if !ok {
-		req.reply <- lPopReply{notFound: true}
+		req.reply <- lPopReply{}
 		return
 	}
 
 	if e.kind != kindList {
 		req.reply <- lPopReply{wrongType: true}
-		return
-	}
-
-	if len(e.list) == 0 {
-		req.reply <- lPopReply{notFound: true}
 		return
 	}
 
@@ -325,20 +327,18 @@ func (req lPopRequest) apply(dict map[string]entry) {
 		dict[req.key] = e
 	}
 
-	req.reply <- lPopReply{val: val}
+	req.reply <- lPopReply{val: val, ok: true}
 }
 
-func (d *db) lPop(key string) (string, error) {
+func (d *db) lPop(key string) (string, bool, error) {
 	reply := make(chan lPopReply, 1)
 	d.reqs <- lPopRequest{key: key, reply: reply}
 	r := <-reply
-	if r.notFound {
-		return "", errNotFound
-	}
-
 	if r.wrongType {
-		return "", errWrongType
+		return "", false, errWrongType
 	}
-
-	return r.val, nil
+	if !r.ok {
+		return "", false, nil
+	}
+	return r.val, true, nil
 }

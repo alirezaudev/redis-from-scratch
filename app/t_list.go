@@ -5,7 +5,7 @@ import "errors"
 func rPushCommand(c *client, argv [][]byte) error {
 	elems := bulkArgsToStrings(argv, 2)
 
-	n, err := c.db.push(string(argv[1]), elems, -1)
+	n, err := c.db.push(string(argv[1]), elems, listTail)
 	if err != nil {
 		return err
 	}
@@ -16,7 +16,7 @@ func rPushCommand(c *client, argv [][]byte) error {
 func lPushCommand(c *client, argv [][]byte) error {
 	elems := bulkArgsToStrings(argv, 2)
 
-	n, err := c.db.push(string(argv[1]), elems, 0)
+	n, err := c.db.push(string(argv[1]), elems, listHead)
 	if err != nil {
 		return err
 	}
@@ -34,13 +34,13 @@ func lLenCommand(c *client, argv [][]byte) error {
 }
 
 func lPopCommand(c *client, argv [][]byte) error {
-	val, err := c.db.lPop(string(argv[1]))
-	if errors.Is(err, errNotFound) {
-		c.addReplyNull()
-		return nil
-	}
+	val, ok, err := c.db.lPop(string(argv[1]))
 	if err != nil {
 		return err
+	}
+	if !ok {
+		c.addReplyNull()
+		return nil
 	}
 	c.addReplyBulk([]byte(val))
 	return nil
