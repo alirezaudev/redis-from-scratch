@@ -36,6 +36,15 @@ func setCommand(c *client, argv [][]byte) error {
 	return nil
 }
 
+func incrCommand(c *client, argv [][]byte) error {
+	val, err := c.db.incr(string(argv[1]))
+	if err != nil {
+		return err
+	}
+	c.addReplyInt(val)
+	return nil
+}
+
 func getCommand(c *client, argv [][]byte) error {
 	v, ok, err := c.db.get(string(argv[1]))
 	if err != nil {

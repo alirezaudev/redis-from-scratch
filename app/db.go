@@ -2,11 +2,16 @@ package main
 
 import (
 	"errors"
+	"math"
+	"strconv"
 	"time"
 )
 
 // errWrongType matches Redis shared.wrongtypeerr (no "ERR " prefix).
 var errWrongType = errors.New("WRONGTYPE Operation against a key holding the wrong kind of value")
+
+// errNotInteger is Redis incrDecr overflow / not-an-int reply (handler adds "ERR " prefix).
+var errNotInteger = errors.New("value is not an integer or out of range")
 
 // db is the keyspace (Redis calls the map "dict"). All access goes through
 // the owner goroutine started in newDB; reqs is its mailbox.
@@ -508,4 +513,60 @@ func (d *db) blPop(keys []string, timeoutSec float64) ([]string, bool, error) {
 		<-cancel
 		return nil, true, nil
 	}
+}
+
+// --- INCR ---
+
+type incrReply struct {
+	val       int64
+	wrongType bool
+	notInt    bool
+}
+
+type incrRequest struct {
+	key   string
+	reply chan incrReply
+}
+
+func (req incrRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
+	if !ok {
+		ks.dict[req.key] = entry{
+			kind: kindString,
+			str:  "1",
+		}
+		req.reply <- incrReply{val: 1}
+		return
+	}
+
+	if e.kind != kindString {
+		req.reply <- incrReply{wrongType: true}
+		return
+	}
+
+	n, err := strconv.ParseInt(e.str, 10, 64)
+	if err != nil || n == math.MaxInt64 {
+		req.reply <- incrReply{notInt: true}
+		return
+	}
+
+	n++
+	e.str = strconv.FormatInt(n, 10)
+	ks.dict[req.key] = e
+
+	req.reply <- incrReply{val: n}
+}
+
+func (d *db) incr(key string) (int64, error) {
+	reply := make(chan incrReply, 1)
+	d.reqs <- incrRequest{key: key, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return 0, errWrongType
+	}
+	if r.notInt {
+		return 0, errNotInteger
+	}
+
+	return r.val, nil
 }

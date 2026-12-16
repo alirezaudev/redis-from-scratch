@@ -52,6 +52,7 @@ var commandTable = map[string]command{
 	"LLEN":   {name: "llen", arity: 2, h: handlerFunc(lLenCommand)},
 	"LPOP":   {name: "lpop", arity: -2, h: handlerFunc(lPopCommand)},
 	"BLPOP":  {name: "blpop", arity: -3, h: handlerFunc(blPopCommand)},
+	"INCR":   {name: "incr", arity: 2, h: handlerFunc(incrCommand)},
 }
 
 func processCommand(c *client, argv [][]byte) {
