@@ -37,20 +37,90 @@ type entry struct {
 	expiresAt time.Time
 }
 
+type keyspaceState struct {
+	dict     map[string]entry
+	blockers map[string][]*blPopWaiter
+}
+
 type request interface {
-	apply(dict map[string]entry)
+	apply(ks *keyspaceState)
 }
 
 func newDB() *db {
-	dict := map[string]entry{}
 	d := &db{reqs: make(chan request)}
-	go d.loop(dict)
+	go d.loop()
 	return d
 }
 
-func (d *db) loop(dict map[string]entry) {
+func (d *db) loop() {
+	ks := &keyspaceState{
+		dict:     map[string]entry{},
+		blockers: map[string][]*blPopWaiter{},
+	}
 	for req := range d.reqs {
-		req.apply(dict)
+		req.apply(ks)
+	}
+}
+
+// popListHead removes and returns the first element (BLPOP/LPOP head).
+func popListHead(dict map[string]entry, key string) (elem string, ok bool) {
+	e, exists := lookupKey(dict, key)
+	if !exists || e.kind != kindList || len(e.list) == 0 {
+		return "", false
+	}
+	elem = e.list[0]
+	e.list = e.list[1:]
+	if len(e.list) == 0 {
+		delete(dict, key)
+	} else {
+		dict[key] = e
+	}
+	return elem, true
+}
+
+type blPopWaiter struct {
+	keys      []string
+	done      chan blPopWaitResult
+	cancelled bool
+}
+
+type blPopWaitResult struct {
+	elements []string
+}
+
+func removeBlPopWaiter(blockers map[string][]*blPopWaiter, w *blPopWaiter) {
+	for _, key := range w.keys {
+		q := blockers[key]
+		for i, x := range q {
+			if x == w {
+				blockers[key] = append(q[:i], q[i+1:]...)
+				break
+			}
+		}
+		if len(blockers[key]) == 0 {
+			delete(blockers, key)
+		}
+	}
+}
+
+func serveBlockedOnKey(ks *keyspaceState, key string) {
+	for {
+		q := ks.blockers[key]
+		if len(q) == 0 {
+			return
+		}
+		w := q[0]
+		if w.cancelled {
+			removeBlPopWaiter(ks.blockers, w)
+			continue
+		}
+		elem, ok := popListHead(ks.dict, key)
+		if !ok {
+			return
+		}
+		removeBlPopWaiter(ks.blockers, w)
+		w.done <- blPopWaitResult{elements: []string{key, elem}}
+		return
 	}
 }
 
@@ -98,8 +168,8 @@ type setRequest struct {
 	reply     chan struct{}
 }
 
-func (req setRequest) apply(dict map[string]entry) {
-	dict[req.key] = entry{
+func (req setRequest) apply(ks *keyspaceState) {
+	ks.dict[req.key] = entry{
 		kind:      kindString,
 		str:       req.val,
 		expiresAt: req.expiresAt,
@@ -130,8 +200,8 @@ type getRequest struct {
 	reply chan getReply
 }
 
-func (req getRequest) apply(dict map[string]entry) {
-	e, ok := lookupKey(dict, req.key)
+func (req getRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
 	if !ok {
 		req.reply <- getReply{}
 		return
@@ -170,8 +240,8 @@ type pushRequest struct {
 	reply chan pushReply
 }
 
-func (req pushRequest) apply(dict map[string]entry) {
-	e, ok := lookupKey(dict, req.key)
+func (req pushRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
 	if ok && e.kind != kindList {
 		req.reply <- pushReply{wrongType: true}
 		return
@@ -187,16 +257,18 @@ func (req pushRequest) apply(dict map[string]entry) {
 		} else {
 			newList = append(e.list, req.val...)
 		}
-		dict[req.key] = entry{
+		ks.dict[req.key] = entry{
 			kind:      kindList,
 			list:      newList,
 			expiresAt: e.expiresAt,
 		}
+		serveBlockedOnKey(ks, req.key)
 		req.reply <- pushReply{cnt: len(newList)}
 		return
 	}
 
-	dict[req.key] = entry{kind: kindList, list: append([]string(nil), req.val...)}
+	ks.dict[req.key] = entry{kind: kindList, list: append([]string(nil), req.val...)}
+	serveBlockedOnKey(ks, req.key)
 	req.reply <- pushReply{cnt: len(req.val)}
 }
 
@@ -224,8 +296,8 @@ type lRangeRequest struct {
 	reply chan lRangeReply
 }
 
-func (req lRangeRequest) apply(dict map[string]entry) {
-	e, ok := lookupKey(dict, req.key)
+func (req lRangeRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
 	if !ok {
 		req.reply <- lRangeReply{elements: []string{}}
 		return
@@ -268,8 +340,8 @@ type lLenRequest struct {
 	reply chan lLenReply
 }
 
-func (req lLenRequest) apply(dict map[string]entry) {
-	e, ok := lookupKey(dict, req.key)
+func (req lLenRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
 	if !ok {
 		req.reply <- lLenReply{cnt: 0}
 		return
@@ -308,8 +380,8 @@ type lPopRequest struct {
 	reply chan lPopReply
 }
 
-func (req lPopRequest) apply(dict map[string]entry) {
-	e, ok := lookupKey(dict, req.key)
+func (req lPopRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
 	if !ok {
 		req.reply <- lPopReply{}
 		return
@@ -327,9 +399,9 @@ func (req lPopRequest) apply(dict map[string]entry) {
 	elements := append([]string(nil), e.list[:n]...)
 	e.list = e.list[n:]
 	if len(e.list) == 0 {
-		delete(dict, req.key)
+		delete(ks.dict, req.key)
 	} else {
-		dict[req.key] = e
+		ks.dict[req.key] = e
 	}
 
 	req.reply <- lPopReply{elements: elements, ok: true}
@@ -346,4 +418,94 @@ func (d *db) lPop(key string, count int) ([]string, bool, error) {
 		return nil, false, nil
 	}
 	return r.elements, true, nil
+}
+
+// --- BLPOP ---
+
+type blPopReply struct {
+	elements  []string
+	wrongType bool
+	waiter    *blPopWaiter
+}
+
+type blPopRequest struct {
+	keys  []string
+	reply chan blPopReply
+}
+
+func (req blPopRequest) apply(ks *keyspaceState) {
+	for _, key := range req.keys {
+		e, ok := lookupKey(ks.dict, key)
+		if !ok {
+			continue
+		}
+		if e.kind != kindList {
+			req.reply <- blPopReply{wrongType: true}
+			return
+		}
+		if len(e.list) == 0 {
+			continue
+		}
+		elem, popped := popListHead(ks.dict, key)
+		if popped {
+			req.reply <- blPopReply{elements: []string{key, elem}}
+			return
+		}
+	}
+
+	w := &blPopWaiter{
+		keys: append([]string(nil), req.keys...),
+		done: make(chan blPopWaitResult, 1),
+	}
+	for _, key := range req.keys {
+		ks.blockers[key] = append(ks.blockers[key], w)
+	}
+	req.reply <- blPopReply{waiter: w}
+}
+
+type blPopCancelRequest struct {
+	waiter *blPopWaiter
+	done   chan struct{}
+}
+
+func (req blPopCancelRequest) apply(ks *keyspaceState) {
+	req.waiter.cancelled = true
+	removeBlPopWaiter(ks.blockers, req.waiter)
+	req.done <- struct{}{}
+}
+
+func (d *db) blPop(keys []string, timeoutSec int64) ([]string, bool, error) {
+	reply := make(chan blPopReply, 1)
+	d.reqs <- blPopRequest{keys: keys, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return nil, false, errWrongType
+	}
+	if r.elements != nil {
+		return r.elements, false, nil
+	}
+
+	w := r.waiter
+	if timeoutSec == 0 {
+		res := <-w.done
+		return res.elements, false, nil
+	}
+
+	timer := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	defer timer.Stop()
+
+	select {
+	case res := <-w.done:
+		return res.elements, false, nil
+	case <-timer.C:
+		select {
+		case res := <-w.done:
+			return res.elements, false, nil
+		default:
+		}
+		cancel := make(chan struct{}, 1)
+		d.reqs <- blPopCancelRequest{waiter: w, done: cancel}
+		<-cancel
+		return nil, true, nil
+	}
 }

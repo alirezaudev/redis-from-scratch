@@ -67,6 +67,32 @@ func lPopCommand(c *client, argv [][]byte) error {
 	return nil
 }
 
+func blPopCommand(c *client, argv [][]byte) error {
+	keys := make([]string, len(argv)-2)
+	for i, v := range argv[1 : len(argv)-1] {
+		keys[i] = string(v)
+	}
+
+	timeoutSec, ok := parseInt(argv[len(argv)-1])
+	if !ok || timeoutSec < 0 {
+		return errors.New("value is not an integer or out of range")
+	}
+
+	elements, timedOut, err := c.db.blPop(keys, timeoutSec)
+	if err != nil {
+		return err
+	}
+
+	if timedOut {
+		c.addReplyNullArray()
+		return nil
+	}
+
+	c.addReplyList(elements)
+
+	return nil
+}
+
 func lRangeCommand(c *client, argv [][]byte) error {
 	key := string(argv[1])
 	start, sOk := parseInt(argv[2])
