@@ -474,7 +474,7 @@ func (req blPopCancelRequest) apply(ks *keyspaceState) {
 	req.done <- struct{}{}
 }
 
-func (d *db) blPop(keys []string, timeoutSec int64) ([]string, bool, error) {
+func (d *db) blPop(keys []string, timeoutSec float64) ([]string, bool, error) {
 	reply := make(chan blPopReply, 1)
 	d.reqs <- blPopRequest{keys: keys, reply: reply}
 	r := <-reply
@@ -491,7 +491,7 @@ func (d *db) blPop(keys []string, timeoutSec int64) ([]string, bool, error) {
 		return res.elements, false, nil
 	}
 
-	timer := time.NewTimer(time.Duration(timeoutSec) * time.Second)
+	timer := time.NewTimer(time.Duration(timeoutSec * float64(time.Second)))
 	defer timer.Stop()
 
 	select {

@@ -1,6 +1,9 @@
 package main
 
-import "math"
+import (
+	"math"
+	"strconv"
+)
 
 // bulkArgsToStrings converts RESP bulk argv[from:] to strings (command handlers).
 func bulkArgsToStrings(argv [][]byte, from int) []string {
@@ -43,6 +46,18 @@ func parseInt(b []byte) (int64, bool) {
 
 	if neg {
 		return -n, true
+	}
+	return n, true
+}
+
+// parseFloatSec parses a timeout in seconds (BLPOP). ok is false on empty or invalid input or negative values.
+func parseFloatSec(b []byte) (float64, bool) {
+	if len(b) == 0 {
+		return 0, false
+	}
+	n, err := strconv.ParseFloat(string(b), 64)
+	if err != nil || n < 0 {
+		return 0, false
 	}
 	return n, true
 }

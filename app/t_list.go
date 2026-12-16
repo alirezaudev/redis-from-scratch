@@ -73,8 +73,8 @@ func blPopCommand(c *client, argv [][]byte) error {
 		keys[i] = string(v)
 	}
 
-	timeoutSec, ok := parseInt(argv[len(argv)-1])
-	if !ok || timeoutSec < 0 {
+	timeoutSec, ok := parseFloatSec(argv[len(argv)-1])
+	if !ok {
 		return errors.New("value is not an integer or out of range")
 	}
 
