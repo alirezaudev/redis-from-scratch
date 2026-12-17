@@ -10,19 +10,22 @@ import (
 
 const replyChunkBytes = 4 << 10
 
-var shared = struct{ ok, pong, nullBulk, nullArray []byte }{
+var shared = struct{ ok, pong, queued, nullBulk, nullArray []byte }{
 	ok:        []byte("+OK" + crlf),
 	pong:      []byte("+PONG" + crlf),
+	queued:    []byte("+QUEUED" + crlf),
 	nullBulk:  []byte("$-1" + crlf),
 	nullArray: []byte("*-1" + crlf),
 }
 
 // client is both the connection state and the response writer
 type client struct {
-	conn   net.Conn
-	reader *bufio.Reader
-	reply  []byte
-	db     *db
+	conn     net.Conn
+	reader   *bufio.Reader
+	reply    []byte
+	db       *db
+	inMulti  bool
+	cmdQueue [][][]byte
 }
 
 func newClient(conn net.Conn, database *db) *client {

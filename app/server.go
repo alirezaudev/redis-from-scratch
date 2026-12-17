@@ -53,6 +53,7 @@ var commandTable = map[string]command{
 	"LPOP":   {name: "lpop", arity: -2, h: handlerFunc(lPopCommand)},
 	"BLPOP":  {name: "blpop", arity: -3, h: handlerFunc(blPopCommand)},
 	"INCR":   {name: "incr", arity: 2, h: handlerFunc(incrCommand)},
+	"MULTI":  {name: "multi", arity: 1, h: handlerFunc(multiCommand)},
 }
 
 func processCommand(c *client, argv [][]byte) {
@@ -75,6 +76,12 @@ func processCommand(c *client, argv [][]byte) {
 
 	if (cmd.arity > 0 && cmd.arity != len(argv)) || len(argv) < -cmd.arity {
 		c.addReplyError(fmt.Sprintf("ERR wrong number of arguments for '%s' command", cmd.name))
+		return
+	}
+
+	if c.inMulti {
+		c.cmdQueue = append(c.cmdQueue, argv)
+		c.addReply(shared.queued)
 		return
 	}
 
