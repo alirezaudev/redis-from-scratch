@@ -113,6 +113,17 @@ func appendError(dst []byte, msg string) []byte {
 	return dst
 }
 
+// appendRespArray appends a RESP array of nested values (*<n>\r\n then each raw RESP blob).
+func appendRespArray(dst []byte, elements [][]byte) []byte {
+	dst = append(dst, arrayPrefix)
+	dst = strconv.AppendInt(dst, int64(len(elements)), 10)
+	dst = append(dst, crlf...)
+	for _, el := range elements {
+		dst = append(dst, el...)
+	}
+	return dst
+}
+
 // appendList appends a RESP array of bulk strings (*<n>\r\n then each $bulk).
 func appendList(dst []byte, elements []string) []byte {
 	dst = append(dst, arrayPrefix)

@@ -1,6 +1,9 @@
 package main
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 const (
 	clientMulti uint32 = 1 << iota
@@ -59,11 +62,39 @@ func execCommand(c *client, argv [][]byte) error {
 		return errors.New("EXEC without MULTI")
 	}
 
-	if len(c.mstate.commands) == 0 {
+	if c.flags&(clientDirtyCas|clientDirtyExec) != 0 {
+		if c.flags&clientDirtyExec != 0 {
+			c.addReply(shared.execAbort)
+		} else {
+			c.addReply(shared.nullArray)
+		}
+		discardTransaction(c)
+		return nil
+	}
+
+	queued := c.mstate.commands
+	if len(queued) == 0 {
 		c.addReplyList([]string{})
 		discardTransaction(c)
 		return nil
 	}
 
-	return errors.New("not implemented")
+	subReplies := make([][]byte, 0, len(queued))
+	for _, subArgv := range queued {
+		cmd, ok, errMsg := resolveCommand(subArgv)
+		mark := len(c.reply)
+		if !ok {
+			if errMsg != "" {
+				c.addReplyError(errMsg)
+			}
+		} else {
+			runArgv(c, cmd, subArgv, false)
+		}
+		subReplies = append(subReplies, slices.Clone(c.reply[mark:]))
+		c.reply = c.reply[:mark]
+	}
+
+	c.reply = appendRespArray(c.reply, subReplies)
+	discardTransaction(c)
+	return nil
 }

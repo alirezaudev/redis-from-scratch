@@ -10,12 +10,13 @@ import (
 
 const replyChunkBytes = 4 << 10
 
-var shared = struct{ ok, pong, queued, nullBulk, nullArray []byte }{
+var shared = struct{ ok, pong, queued, nullBulk, nullArray, execAbort []byte }{
 	ok:        []byte("+OK" + crlf),
 	pong:      []byte("+PONG" + crlf),
 	queued:    []byte("+QUEUED" + crlf),
 	nullBulk:  []byte("$-1" + crlf),
 	nullArray: []byte("*-1" + crlf),
+	execAbort: []byte("-EXECABORT Transaction discarded because of previous errors" + crlf),
 }
 
 // client is both the connection state and the response writer

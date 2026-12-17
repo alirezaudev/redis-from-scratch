@@ -64,21 +64,25 @@ var (
 	hExec    handler = handlerFunc(execCommand)
 )
 
-var commandTable = map[string]command{
-	"PING":    {name: "ping", arity: -1, h: hPing},
-	"ECHO":    {name: "echo", arity: 2, h: hEcho},
-	"SET":     {name: "set", arity: -3, h: hSet},
-	"GET":     {name: "get", arity: 2, h: hGet},
-	"RPUSH":   {name: "rpush", arity: -3, h: hRPush},
-	"LPUSH":   {name: "lpush", arity: -3, h: hLPush},
-	"LRANGE":  {name: "lrange", arity: 4, h: hLRange},
-	"LLEN":    {name: "llen", arity: 2, h: hLLen},
-	"LPOP":    {name: "lpop", arity: -2, h: hLPop},
-	"BLPOP":   {name: "blpop", arity: -3, h: hBLPop, flags: cmdNoMulti},
-	"INCR":    {name: "incr", arity: 2, h: hIncr},
-	"MULTI":   {name: "multi", arity: 1, h: hMulti, flags: cmdImmediateInMulti},
-	"DISCARD": {name: "discard", arity: 1, h: hDiscard, flags: cmdImmediateInMulti},
-	"EXEC":    {name: "exec", arity: 1, h: hExec, flags: cmdImmediateInMulti},
+var commandTable map[string]command
+
+func init() {
+	commandTable = map[string]command{
+		"PING":    {name: "ping", arity: -1, h: hPing},
+		"ECHO":    {name: "echo", arity: 2, h: hEcho},
+		"SET":     {name: "set", arity: -3, h: hSet},
+		"GET":     {name: "get", arity: 2, h: hGet},
+		"RPUSH":   {name: "rpush", arity: -3, h: hRPush},
+		"LPUSH":   {name: "lpush", arity: -3, h: hLPush},
+		"LRANGE":  {name: "lrange", arity: 4, h: hLRange},
+		"LLEN":    {name: "llen", arity: 2, h: hLLen},
+		"LPOP":    {name: "lpop", arity: -2, h: hLPop},
+		"BLPOP":   {name: "blpop", arity: -3, h: hBLPop, flags: cmdNoMulti},
+		"INCR":    {name: "incr", arity: 2, h: hIncr},
+		"MULTI":   {name: "multi", arity: 1, h: hMulti, flags: cmdImmediateInMulti},
+		"DISCARD": {name: "discard", arity: 1, h: hDiscard, flags: cmdImmediateInMulti},
+		"EXEC":    {name: "exec", arity: 1, h: hExec, flags: cmdImmediateInMulti},
+	}
 }
 
 func mustRunImmediatelyInMulti(cmd command) bool {
@@ -95,21 +99,11 @@ func processCommand(c *client, argv [][]byte) {
 		return
 	}
 
-	name := argv[0]
-	buf, err := commandToUpper(name)
-	if err != nil {
-		c.addReplyError(err.Error())
-		return
-	}
-
-	cmd, ok := commandTable[string(buf[:len(name)])]
+	cmd, ok, errMsg := resolveCommand(argv)
 	if !ok {
-		c.addReplyError(fmt.Sprintf("ERR unknown command '%s'", name))
-		return
-	}
-
-	if (cmd.arity > 0 && cmd.arity != len(argv)) || len(argv) < -cmd.arity {
-		c.addReplyError(fmt.Sprintf("ERR wrong number of arguments for '%s' command", cmd.name))
+		if errMsg != "" {
+			c.addReplyError(errMsg)
+		}
 		return
 	}
 
@@ -123,8 +117,36 @@ func processCommand(c *client, argv [][]byte) {
 		return
 	}
 
+	runArgv(c, cmd, argv, c.flags&clientMulti != 0)
+}
+
+func resolveCommand(argv [][]byte) (command, bool, string) {
+	if len(argv) == 0 {
+		return command{}, false, ""
+	}
+
+	name := argv[0]
+	buf, err := commandToUpper(name)
+	if err != nil {
+		return command{}, false, err.Error()
+	}
+
+	cmd, ok := commandTable[string(buf[:len(name)])]
+	if !ok {
+		return command{}, false, fmt.Sprintf("ERR unknown command '%s'", name)
+	}
+
+	if (cmd.arity > 0 && cmd.arity != len(argv)) || len(argv) < -cmd.arity {
+		return command{}, false, fmt.Sprintf("ERR wrong number of arguments for '%s' command", cmd.name)
+	}
+
+	return cmd, true, ""
+}
+
+// runArgv is Redis call() for a single command — never queues in MULTI (EXEC replay uses this).
+func runArgv(c *client, cmd command, argv [][]byte, flagDirtyOnErr bool) {
 	if err := cmd.h.serveCommand(c, argv); err != nil {
-		if c.flags&clientMulti != 0 {
+		if flagDirtyOnErr {
 			flagTransaction(c)
 		}
 		if errors.Is(err, errWrongType) {
