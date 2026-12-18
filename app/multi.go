@@ -98,3 +98,12 @@ func execCommand(c *client, argv [][]byte) error {
 	discardTransaction(c)
 	return nil
 }
+
+func watchCommand(c *client, argv [][]byte) error {
+	if c.flags&clientMulti != 0 {
+		return errors.New("WATCH inside MULTI is not allowed")
+	}
+
+	c.addReply(shared.ok)
+	return nil
+}

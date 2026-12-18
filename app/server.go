@@ -62,6 +62,7 @@ var (
 	hBLPop   handler = handlerFunc(blPopCommand)
 	hIncr    handler = handlerFunc(incrCommand)
 	hExec    handler = handlerFunc(execCommand)
+	hWatch   handler = handlerFunc(watchCommand)
 )
 
 var commandTable map[string]command
@@ -82,6 +83,7 @@ func init() {
 		"MULTI":   {name: "multi", arity: 1, h: hMulti, flags: cmdImmediateInMulti},
 		"DISCARD": {name: "discard", arity: 1, h: hDiscard, flags: cmdImmediateInMulti},
 		"EXEC":    {name: "exec", arity: 1, h: hExec, flags: cmdImmediateInMulti},
+		"WATCH":   {name: "watch", arity: -2, h: hWatch},
 	}
 }
 
