@@ -93,7 +93,7 @@ func mustRunImmediatelyInMulti(cmd command) bool {
 }
 
 func shouldQueueInMulti(c *client, cmd command) bool {
-	return c.flags&clientMulti != 0 && !mustRunImmediatelyInMulti(cmd)
+	return c.loadFlags()&clientMulti != 0 && !mustRunImmediatelyInMulti(cmd)
 }
 
 func processCommand(c *client, argv [][]byte) {
@@ -109,7 +109,8 @@ func processCommand(c *client, argv [][]byte) {
 		return
 	}
 
-	if c.flags&clientMulti != 0 && cmd.flags&cmdNoMulti != 0 {
+	flags := c.loadFlags()
+	if flags&clientMulti != 0 && cmd.flags&cmdNoMulti != 0 {
 		c.addReplyError("ERR Command not allowed inside a transaction")
 		return
 	}
@@ -119,7 +120,7 @@ func processCommand(c *client, argv [][]byte) {
 		return
 	}
 
-	runArgv(c, cmd, argv, c.flags&clientMulti != 0)
+	runArgv(c, cmd, argv, flags&clientMulti != 0)
 }
 
 func resolveCommand(argv [][]byte) (command, bool, string) {

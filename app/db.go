@@ -45,6 +45,36 @@ type entry struct {
 type keyspaceState struct {
 	dict     map[string]entry
 	blockers map[string][]*blPopWaiter
+	// watched maps key → clients watching it (Redis db->watched_keys).
+	watched map[string]map[*client]struct{}
+}
+
+func touchWatchedKey(ks *keyspaceState, key string) {
+	clients := ks.watched[key]
+	if len(clients) == 0 {
+		return
+	}
+	for c := range clients {
+		c.markDirtyCAS()
+	}
+}
+
+func addWatcher(ks *keyspaceState, key string, c *client) {
+	if ks.watched[key] == nil {
+		ks.watched[key] = make(map[*client]struct{})
+	}
+	ks.watched[key][c] = struct{}{}
+}
+
+func removeWatcher(ks *keyspaceState, key string, c *client) {
+	clients := ks.watched[key]
+	if len(clients) == 0 {
+		return
+	}
+	delete(clients, c)
+	if len(clients) == 0 {
+		delete(ks.watched, key)
+	}
 }
 
 type request interface {
@@ -61,6 +91,7 @@ func (d *db) loop() {
 	ks := &keyspaceState{
 		dict:     map[string]entry{},
 		blockers: map[string][]*blPopWaiter{},
+		watched:  map[string]map[*client]struct{}{},
 	}
 	for req := range d.reqs {
 		req.apply(ks)
@@ -179,6 +210,7 @@ func (req setRequest) apply(ks *keyspaceState) {
 		str:       req.val,
 		expiresAt: req.expiresAt,
 	}
+	touchWatchedKey(ks, req.key)
 	req.reply <- struct{}{}
 }
 
@@ -535,6 +567,7 @@ func (req incrRequest) apply(ks *keyspaceState) {
 			kind: kindString,
 			str:  "1",
 		}
+		touchWatchedKey(ks, req.key)
 		req.reply <- incrReply{val: 1}
 		return
 	}
@@ -553,6 +586,7 @@ func (req incrRequest) apply(ks *keyspaceState) {
 	n++
 	e.str = strconv.FormatInt(n, 10)
 	ks.dict[req.key] = e
+	touchWatchedKey(ks, req.key)
 
 	req.reply <- incrReply{val: n}
 }
@@ -569,4 +603,48 @@ func (d *db) incr(key string) (int64, error) {
 	}
 
 	return r.val, nil
+}
+
+// --- WATCH ---
+
+type watchKeysRequest struct {
+	client *client
+	keys   []string
+	reply  chan struct{}
+}
+
+func (req watchKeysRequest) apply(ks *keyspaceState) {
+	for _, key := range req.keys {
+		addWatcher(ks, key, req.client)
+	}
+	req.reply <- struct{}{}
+}
+
+func (d *db) watchKeys(c *client, keys []string) {
+	reply := make(chan struct{}, 1)
+	d.reqs <- watchKeysRequest{client: c, keys: keys, reply: reply}
+	<-reply
+}
+
+type unwatchAllRequest struct {
+	client *client
+	keys   []string
+	reply  chan struct{}
+}
+
+func (req unwatchAllRequest) apply(ks *keyspaceState) {
+	for _, key := range req.keys {
+		removeWatcher(ks, key, req.client)
+	}
+	req.reply <- struct{}{}
+}
+
+func (d *db) unwatchAll(c *client) {
+	if len(c.watchKeys) == 0 {
+		return
+	}
+	keys := append([]string(nil), c.watchKeys...)
+	reply := make(chan struct{}, 1)
+	d.reqs <- unwatchAllRequest{client: c, keys: keys, reply: reply}
+	<-reply
 }

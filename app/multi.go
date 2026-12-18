@@ -20,19 +20,23 @@ func initClientMultiState(c *client) {
 }
 
 func discardTransaction(c *client) {
+	if len(c.watchKeys) > 0 {
+		c.db.unwatchAll(c)
+		c.watchKeys = nil
+	}
 	initClientMultiState(c)
-	c.flags &^= clientMulti | clientDirtyCas | clientDirtyExec
+	c.clearTransactionFlags()
 }
 
 // flagTransaction marks the transaction aborted while queueing (Redis flagTransaction).
 func flagTransaction(c *client) {
-	if c.flags&clientMulti != 0 {
-		c.flags |= clientDirtyExec
+	if c.loadFlags()&clientMulti != 0 {
+		c.orFlags(clientDirtyExec)
 	}
 }
 
 func queueMultiCommand(c *client, argv [][]byte) {
-	if c.flags&(clientDirtyCas|clientDirtyExec) != 0 {
+	if c.loadFlags()&(clientDirtyCas|clientDirtyExec) != 0 {
 		return
 	}
 	c.mstate.commands = append(c.mstate.commands, argv)
@@ -40,16 +44,16 @@ func queueMultiCommand(c *client, argv [][]byte) {
 }
 
 func multiCommand(c *client, argv [][]byte) error {
-	if c.flags&clientMulti != 0 {
+	if c.loadFlags()&clientMulti != 0 {
 		return errors.New("MULTI calls can not be nested")
 	}
-	c.flags |= clientMulti
+	c.orFlags(clientMulti)
 	c.addReply(shared.ok)
 	return nil
 }
 
 func discardCommand(c *client, argv [][]byte) error {
-	if c.flags&clientMulti == 0 {
+	if c.loadFlags()&clientMulti == 0 {
 		return errors.New("DISCARD without MULTI")
 	}
 	discardTransaction(c)
@@ -58,12 +62,13 @@ func discardCommand(c *client, argv [][]byte) error {
 }
 
 func execCommand(c *client, argv [][]byte) error {
-	if c.flags&clientMulti == 0 {
+	flags := c.loadFlags()
+	if flags&clientMulti == 0 {
 		return errors.New("EXEC without MULTI")
 	}
 
-	if c.flags&(clientDirtyCas|clientDirtyExec) != 0 {
-		if c.flags&clientDirtyExec != 0 {
+	if flags&(clientDirtyCas|clientDirtyExec) != 0 {
+		if flags&clientDirtyExec != 0 {
 			c.addReply(shared.execAbort)
 		} else {
 			c.addReply(shared.nullArray)
@@ -77,6 +82,11 @@ func execCommand(c *client, argv [][]byte) error {
 		c.addReplyList([]string{})
 		discardTransaction(c)
 		return nil
+	}
+
+	if len(c.watchKeys) > 0 {
+		c.db.unwatchAll(c)
+		c.watchKeys = nil
 	}
 
 	subReplies := make([][]byte, 0, len(queued))
@@ -100,15 +110,20 @@ func execCommand(c *client, argv [][]byte) error {
 }
 
 func watchCommand(c *client, argv [][]byte) error {
-	if c.flags&clientMulti != 0 {
+	if c.loadFlags()&clientMulti != 0 {
 		return errors.New("WATCH inside MULTI is not allowed")
 	}
+	var added []string
 	for _, key := range argv[1:] {
 		k := string(key)
 		if slices.Contains(c.watchKeys, k) {
 			continue
 		}
 		c.watchKeys = append(c.watchKeys, k)
+		added = append(added, k)
+	}
+	if len(added) > 0 {
+		c.db.watchKeys(c, added)
 	}
 
 	c.addReply(shared.ok)
