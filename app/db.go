@@ -350,7 +350,7 @@ func (req xaddRequest) apply(ks *keyspaceState) {
 		return
 	}
 
-	if id.less(last) {
+	if streamIDCompare(id, last) <= 0 {
 		req.reply <- xaddReply{idSmall: true}
 		return
 	}
