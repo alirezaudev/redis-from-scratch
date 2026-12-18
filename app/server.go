@@ -83,7 +83,7 @@ func init() {
 		"MULTI":   {name: "multi", arity: 1, h: hMulti, flags: cmdImmediateInMulti},
 		"DISCARD": {name: "discard", arity: 1, h: hDiscard, flags: cmdImmediateInMulti},
 		"EXEC":    {name: "exec", arity: 1, h: hExec, flags: cmdImmediateInMulti},
-		"WATCH":   {name: "watch", arity: -2, h: hWatch},
+		"WATCH":   {name: "watch", arity: -2, h: hWatch, flags: cmdImmediateInMulti},
 	}
 }
 

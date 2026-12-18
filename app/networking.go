@@ -21,12 +21,13 @@ var shared = struct{ ok, pong, queued, nullBulk, nullArray, execAbort []byte }{
 
 // client is both the connection state and the response writer
 type client struct {
-	conn   net.Conn
-	reader *bufio.Reader
-	reply  []byte
-	db     *db
-	flags  uint32
-	mstate multiState
+	conn      net.Conn
+	reader    *bufio.Reader
+	reply     []byte
+	db        *db
+	flags     uint32
+	mstate    multiState
+	watchKeys []string
 }
 
 func newClient(conn net.Conn, database *db) *client {

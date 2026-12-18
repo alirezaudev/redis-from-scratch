@@ -103,6 +103,13 @@ func watchCommand(c *client, argv [][]byte) error {
 	if c.flags&clientMulti != 0 {
 		return errors.New("WATCH inside MULTI is not allowed")
 	}
+	for _, key := range argv[1:] {
+		k := string(key)
+		if slices.Contains(c.watchKeys, k) {
+			continue
+		}
+		c.watchKeys = append(c.watchKeys, k)
+	}
 
 	c.addReply(shared.ok)
 	return nil
