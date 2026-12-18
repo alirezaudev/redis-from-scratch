@@ -129,3 +129,13 @@ func watchCommand(c *client, argv [][]byte) error {
 	c.addReply(shared.ok)
 	return nil
 }
+
+func unWatchCommand(c *client, argv [][]byte) error {
+	if len(c.watchKeys) > 0 {
+		c.db.unwatchAll(c)
+		c.watchKeys = nil
+	}
+	c.clearDirtyCAS()
+	c.addReply(shared.ok)
+	return nil
+}

@@ -14,6 +14,10 @@ func (c *client) markDirtyCAS() {
 	atomic.OrUint32(&c.flags, clientDirtyCas)
 }
 
+func (c *client) clearDirtyCAS() {
+	atomic.AndUint32(&c.flags, ^clientDirtyCas)
+}
+
 func (c *client) clearTransactionFlags() {
 	for {
 		old := atomic.LoadUint32(&c.flags)
