@@ -27,6 +27,12 @@ const (
 	kindList
 )
 
+// objTypeNames Index is valueKind - kindString.
+var objTypeNames = [...]string{
+	"string",
+	"list",
+}
+
 // listWhere mirrors Redis LIST_HEAD / LIST_TAIL for pushGenericCommand.
 type listWhere uint8
 
@@ -261,6 +267,37 @@ func (d *db) get(key string) (string, bool, error) {
 		return "", false, nil
 	}
 	return r.val, true, nil
+}
+
+// objectTypeName is Redis getObjectTypeName for value kinds (missing keys use "none" in typeOf).
+func objectTypeName(k valueKind) string {
+	i := int(k - kindString)
+	if i < 0 || i >= len(objTypeNames) {
+		panic("unknown valueKind")
+	}
+	return objTypeNames[i]
+}
+
+// --- TYPE ---
+
+type typeRequest struct {
+	key   string
+	reply chan string
+}
+
+func (req typeRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
+	if !ok {
+		req.reply <- "none"
+		return
+	}
+	req.reply <- objectTypeName(e.kind)
+}
+
+func (d *db) typeOf(key string) string {
+	reply := make(chan string, 1)
+	d.reqs <- typeRequest{key: key, reply: reply}
+	return <-reply
 }
 
 // --- RPUSH ---
