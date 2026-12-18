@@ -65,6 +65,7 @@ var (
 	hWatch   handler = handlerFunc(watchCommand)
 	hUnWatch handler = handlerFunc(unWatchCommand)
 	hType    handler = handlerFunc(typeCommand)
+	hXAdd    handler = handlerFunc(xAddCommand)
 )
 
 var commandTable map[string]command
@@ -88,6 +89,7 @@ func init() {
 		"WATCH":   {name: "watch", arity: -2, h: hWatch, flags: cmdImmediateInMulti},
 		"UNWATCH": {name: "unwatch", arity: 1, h: hUnWatch},
 		"TYPE":    {name: "type", arity: 2, h: hType},
+		"XADD":    {name: "xadd", arity: -4, h: hXAdd},
 	}
 }
 

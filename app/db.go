@@ -25,12 +25,14 @@ type valueKind uint8
 const (
 	kindString valueKind = iota + 1
 	kindList
+	kindStream
 )
 
 // objTypeNames Index is valueKind - kindString.
 var objTypeNames = [...]string{
 	"string",
 	"list",
+	"stream",
 }
 
 // listWhere mirrors Redis LIST_HEAD / LIST_TAIL for pushGenericCommand.
@@ -45,6 +47,7 @@ type entry struct {
 	kind      valueKind
 	str       string
 	list      []string
+	stream    streamValue
 	expiresAt time.Time
 }
 
@@ -298,6 +301,96 @@ func (d *db) typeOf(key string) string {
 	reply := make(chan string, 1)
 	d.reqs <- typeRequest{key: key, reply: reply}
 	return <-reply
+}
+
+// --- XADD ---
+
+type xaddReply struct {
+	id        streamID
+	wrongType bool
+	idZero    bool
+	idSmall   bool
+	invalidID bool
+}
+
+type xaddRequest struct {
+	key    string
+	idIn   xaddIDInput
+	fields []string
+	nowMs  uint64
+	reply  chan xaddReply
+}
+
+func (req xaddRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
+	if ok && e.kind != kindStream {
+		req.reply <- xaddReply{wrongType: true}
+		return
+	}
+
+	var last streamID
+	var s streamValue
+	var expiresAt time.Time
+	if ok {
+		last = e.stream.lastID
+		s = e.stream
+		expiresAt = e.expiresAt
+	}
+
+	if !req.idIn.autoFull && !req.idIn.autoSeq {
+		if req.idIn.id.ms == 0 && req.idIn.id.seq == 0 {
+			req.reply <- xaddReply{idZero: true}
+			return
+		}
+	}
+
+	id, err := streamResolveXAddID(req.idIn, last, req.nowMs)
+	if err != nil {
+		req.reply <- xaddReply{invalidID: true}
+		return
+	}
+
+	if id.less(last) {
+		req.reply <- xaddReply{idSmall: true}
+		return
+	}
+
+	s.lastID = id
+	s.entries = append(s.entries, streamEntry{
+		id:     id,
+		fields: append([]string(nil), req.fields...),
+	})
+	ks.dict[req.key] = entry{
+		kind:      kindStream,
+		stream:    s,
+		expiresAt: expiresAt,
+	}
+	touchWatchedKey(ks, req.key)
+	req.reply <- xaddReply{id: id}
+}
+
+func (d *db) xadd(key string, in xaddIDInput, fields []string, nowMs uint64) (streamID, error) {
+	reply := make(chan xaddReply, 1)
+	d.reqs <- xaddRequest{
+		key:    key,
+		idIn:   in,
+		fields: fields,
+		nowMs:  nowMs,
+		reply:  reply,
+	}
+	r := <-reply
+	switch {
+	case r.wrongType:
+		return streamID{}, errWrongType
+	case r.idZero:
+		return streamID{}, errStreamIDZero
+	case r.idSmall:
+		return streamID{}, errStreamIDSmall
+	case r.invalidID:
+		return streamID{}, errInvalidStreamID
+	default:
+		return r.id, nil
+	}
 }
 
 // --- RPUSH ---
