@@ -211,16 +211,29 @@ func (c *client) addReplyStreamRange(entries []streamEntry) {
 	c.reply = append(c.reply, streamEntriesRESP(entries)...)
 }
 
-// addReplyXRead encodes XREAD: null if empty, else [[key, [entries...]]].
-func (c *client) addReplyXRead(key string, entries []streamEntry) {
-	if len(entries) == 0 {
+// addReplyXRead encodes XREAD: null if every stream is empty, else [[key, [entries...]], ...].
+func (c *client) addReplyXRead(streams []struct {
+	key     string
+	entries []streamEntry
+}) {
+	any := false
+	for _, s := range streams {
+		if len(s.entries) > 0 {
+			any = true
+			break
+		}
+	}
+	if !any {
 		c.addReplyNullArray()
 		return
 	}
-	keyPart := appendBulkString(nil, []byte(key))
-	entriesPart := streamEntriesRESP(entries)
-	streamPart := appendRespArray(nil, [][]byte{keyPart, entriesPart})
-	c.reply = appendRespArray(c.reply, [][]byte{streamPart})
+	rows := make([][]byte, len(streams))
+	for i, s := range streams {
+		keyPart := appendBulkString(nil, []byte(s.key))
+		entriesPart := streamEntriesRESP(s.entries)
+		rows[i] = appendRespArray(nil, [][]byte{keyPart, entriesPart})
+	}
+	c.reply = appendRespArray(c.reply, rows)
 }
 
 func xRangeCommand(c *client, argv [][]byte) error {
@@ -266,20 +279,29 @@ func xReadCommand(c *client, argv [][]byte) error {
 	if len(argv) < 4 || !strings.EqualFold(string(argv[1]), "streams") {
 		return errors.New("syntax error")
 	}
-	if len(argv) != 4 {
+	rest := len(argv) - 2
+	if rest < 2 || rest%2 != 0 {
 		return errors.New("syntax error")
 	}
+	n := rest / 2
 
-	after, err := parseRangeStreamID(string(argv[3]), false)
-	if err != nil {
-		return err
+	streams := make([]struct {
+		key     string
+		entries []streamEntry
+	}, n)
+	for i := range n {
+		after, err := parseRangeStreamID(string(argv[2+n+i]), false)
+		if err != nil {
+			return err
+		}
+		entries, err := c.db.xread(string(argv[2+i]), after)
+		if err != nil {
+			return err
+		}
+		streams[i].key = string(argv[2+i])
+		streams[i].entries = entries
 	}
 
-	entries, err := c.db.xread(string(argv[2]), after)
-	if err != nil {
-		return err
-	}
-
-	c.addReplyXRead(string(argv[2]), entries)
+	c.addReplyXRead(streams)
 	return nil
 }
