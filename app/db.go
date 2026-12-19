@@ -445,6 +445,50 @@ func (d *db) xrange(key string, start, end streamID) ([]streamEntry, error) {
 	return r.entries, nil
 }
 
+// --- XREAD ---
+
+type xreadReply struct {
+	entries   []streamEntry
+	wrongType bool
+}
+
+type xreadRequest struct {
+	key   string
+	after streamID
+	reply chan xreadReply
+}
+
+func (req xreadRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
+	if !ok {
+		req.reply <- xreadReply{}
+		return
+	}
+	if e.kind != kindStream {
+		req.reply <- xreadReply{wrongType: true}
+		return
+	}
+
+	var matched []streamEntry
+	for _, ent := range e.stream.entries {
+		if streamIDCompare(ent.id, req.after) <= 0 {
+			continue
+		}
+		matched = append(matched, ent)
+	}
+	req.reply <- xreadReply{entries: matched}
+}
+
+func (d *db) xread(key string, after streamID) ([]streamEntry, error) {
+	reply := make(chan xreadReply, 1)
+	d.reqs <- xreadRequest{key: key, after: after, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return nil, errWrongType
+	}
+	return r.entries, nil
+}
+
 // --- RPUSH ---
 
 type pushReply struct {

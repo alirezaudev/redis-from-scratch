@@ -197,14 +197,30 @@ func parseRangeStreamID(s string, isEnd bool) (streamID, error) {
 	return streamID{ms: ms, seq: seq}, nil
 }
 
-func (c *client) addReplyStreamRange(entries []streamEntry) {
+func streamEntriesRESP(entries []streamEntry) []byte {
 	rows := make([][]byte, len(entries))
 	for i, ent := range entries {
 		idPart := appendBulkString(nil, []byte(streamIDString(ent.id)))
 		fieldsPart := appendList(nil, ent.fields)
 		rows[i] = appendRespArray(nil, [][]byte{idPart, fieldsPart})
 	}
-	c.reply = appendRespArray(c.reply, rows)
+	return appendRespArray(nil, rows)
+}
+
+func (c *client) addReplyStreamRange(entries []streamEntry) {
+	c.reply = append(c.reply, streamEntriesRESP(entries)...)
+}
+
+// addReplyXRead encodes XREAD: null if empty, else [[key, [entries...]]].
+func (c *client) addReplyXRead(key string, entries []streamEntry) {
+	if len(entries) == 0 {
+		c.addReplyNullArray()
+		return
+	}
+	keyPart := appendBulkString(nil, []byte(key))
+	entriesPart := streamEntriesRESP(entries)
+	streamPart := appendRespArray(nil, [][]byte{keyPart, entriesPart})
+	c.reply = appendRespArray(c.reply, [][]byte{streamPart})
 }
 
 func xRangeCommand(c *client, argv [][]byte) error {
@@ -243,5 +259,27 @@ func xAddCommand(c *client, argv [][]byte) error {
 	}
 
 	c.addReplyBulk([]byte(streamIDString(id)))
+	return nil
+}
+
+func xReadCommand(c *client, argv [][]byte) error {
+	if len(argv) < 4 || !strings.EqualFold(string(argv[1]), "streams") {
+		return errors.New("syntax error")
+	}
+	if len(argv) != 4 {
+		return errors.New("syntax error")
+	}
+
+	after, err := parseRangeStreamID(string(argv[3]), false)
+	if err != nil {
+		return err
+	}
+
+	entries, err := c.db.xread(string(argv[2]), after)
+	if err != nil {
+		return err
+	}
+
+	c.addReplyXRead(string(argv[2]), entries)
 	return nil
 }

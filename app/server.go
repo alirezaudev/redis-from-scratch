@@ -67,6 +67,7 @@ var (
 	hType    handler = handlerFunc(typeCommand)
 	hXAdd    handler = handlerFunc(xAddCommand)
 	hXRange  handler = handlerFunc(xRangeCommand)
+	hXRead   handler = handlerFunc(xReadCommand)
 )
 
 var commandTable map[string]command
@@ -92,6 +93,7 @@ func init() {
 		"TYPE":    {name: "type", arity: 2, h: hType},
 		"XADD":    {name: "xadd", arity: -4, h: hXAdd},
 		"XRANGE":  {name: "xrange", arity: 4, h: hXRange},
+		"XREAD":   {name: "xread", arity: -4, h: hXRead},
 	}
 }
 
