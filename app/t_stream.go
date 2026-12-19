@@ -153,6 +153,13 @@ func streamResolveXAddID(in xaddIDInput, last streamID, nowMs uint64) (streamID,
 }
 
 func parseRangeStreamID(s string, isEnd bool) (streamID, error) {
+	if s == "-" {
+		if isEnd {
+			return streamID{}, errInvalidStreamID
+		}
+		return streamIDZero(), nil
+	}
+
 	dash := strings.IndexByte(s, '-')
 	if dash < 0 {
 		ms, err := strconv.ParseUint(s, 10, 64)
