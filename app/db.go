@@ -393,6 +393,58 @@ func (d *db) xadd(key string, in xaddIDInput, fields []string, nowMs uint64) (st
 	}
 }
 
+// --- XRANGE ---
+
+type xrangeReply struct {
+	entries   []streamEntry
+	wrongType bool
+}
+
+type xrangeRequest struct {
+	key   string
+	start streamID
+	end   streamID
+	reply chan xrangeReply
+}
+
+func (req xrangeRequest) apply(ks *keyspaceState) {
+	e, ok := lookupKey(ks.dict, req.key)
+	if !ok {
+		req.reply <- xrangeReply{}
+		return
+	}
+	if e.kind != kindStream {
+		req.reply <- xrangeReply{wrongType: true}
+		return
+	}
+	if streamIDCompare(req.start, req.end) > 0 {
+		req.reply <- xrangeReply{}
+		return
+	}
+
+	var matched []streamEntry
+	for _, ent := range e.stream.entries {
+		if streamIDCompare(ent.id, req.start) < 0 {
+			continue
+		}
+		if streamIDCompare(ent.id, req.end) > 0 {
+			break
+		}
+		matched = append(matched, ent)
+	}
+	req.reply <- xrangeReply{entries: matched}
+}
+
+func (d *db) xrange(key string, start, end streamID) ([]streamEntry, error) {
+	reply := make(chan xrangeReply, 1)
+	d.reqs <- xrangeRequest{key: key, start: start, end: end, reply: reply}
+	r := <-reply
+	if r.wrongType {
+		return nil, errWrongType
+	}
+	return r.entries, nil
+}
+
 // --- RPUSH ---
 
 type pushReply struct {

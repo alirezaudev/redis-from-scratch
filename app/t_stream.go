@@ -152,6 +152,65 @@ func streamResolveXAddID(in xaddIDInput, last streamID, nowMs uint64) (streamID,
 	return in.id, nil
 }
 
+func parseRangeStreamID(s string, isEnd bool) (streamID, error) {
+	dash := strings.IndexByte(s, '-')
+	if dash < 0 {
+		ms, err := strconv.ParseUint(s, 10, 64)
+		if err != nil {
+			return streamID{}, errInvalidStreamID
+		}
+		if isEnd {
+			return streamID{ms: ms, seq: math.MaxUint64}, nil
+		}
+		return streamID{ms: ms, seq: 0}, nil
+	}
+
+	msStr := s[:dash]
+	seqStr := s[dash+1:]
+	if msStr == "" || seqStr == "" {
+		return streamID{}, errInvalidStreamID
+	}
+
+	ms, err := strconv.ParseUint(msStr, 10, 64)
+	if err != nil {
+		return streamID{}, errInvalidStreamID
+	}
+	seq, err := strconv.ParseUint(seqStr, 10, 64)
+	if err != nil {
+		return streamID{}, errInvalidStreamID
+	}
+	return streamID{ms: ms, seq: seq}, nil
+}
+
+func (c *client) addReplyStreamRange(entries []streamEntry) {
+	rows := make([][]byte, len(entries))
+	for i, ent := range entries {
+		idPart := appendBulkString(nil, []byte(streamIDString(ent.id)))
+		fieldsPart := appendList(nil, ent.fields)
+		rows[i] = appendRespArray(nil, [][]byte{idPart, fieldsPart})
+	}
+	c.reply = appendRespArray(c.reply, rows)
+}
+
+func xRangeCommand(c *client, argv [][]byte) error {
+	start, err := parseRangeStreamID(string(argv[2]), false)
+	if err != nil {
+		return err
+	}
+	end, err := parseRangeStreamID(string(argv[3]), true)
+	if err != nil {
+		return err
+	}
+
+	entries, err := c.db.xrange(string(argv[1]), start, end)
+	if err != nil {
+		return err
+	}
+
+	c.addReplyStreamRange(entries)
+	return nil
+}
+
 func xAddCommand(c *client, argv [][]byte) error {
 	fields := bulkArgsToStrings(argv, 3)
 	if len(fields) < 2 || len(fields)%2 != 0 {
