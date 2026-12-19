@@ -160,6 +160,14 @@ func parseRangeStreamID(s string, isEnd bool) (streamID, error) {
 		return streamIDZero(), nil
 	}
 
+	if s == "+" {
+		if !isEnd {
+			return streamID{}, errInvalidStreamID
+		}
+
+		return streamIDMax(), nil
+	}
+
 	dash := strings.IndexByte(s, '-')
 	if dash < 0 {
 		ms, err := strconv.ParseUint(s, 10, 64)
